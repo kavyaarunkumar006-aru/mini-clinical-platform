@@ -1,57 +1,19 @@
 """Tests on tiny made-up patients, where the right answer can be worked out by hand."""
-import csv
-import sys
-from pathlib import Path
-
 import pytest
+from helpers import METFORMIN, diabetes, lab, metformin, patient, write_csvs
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from clinical.drugs import generic_name  # noqa: E402
-from clinical.privacy import _hmac  # noqa: E402
-from clinical.report import reconcile  # noqa: E402
-from run_pipeline import run  # noqa: E402
-
-METFORMIN = "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet"
-HEADERS = {
-    "patients": "Id,BIRTHDATE,DEATHDATE,FIRST,LAST,GENDER,RACE,ETHNICITY",
-    "conditions": "START,STOP,PATIENT,ENCOUNTER,CODE,DESCRIPTION",
-    "medications": "START,STOP,PATIENT,ENCOUNTER,CODE,DESCRIPTION",
-    "observations": "DATE,PATIENT,ENCOUNTER,CODE,DESCRIPTION,VALUE,UNITS,TYPE",
-}
-
-
-def patient(pid, born="1960-01-01", died=""):
-    return [pid, born, died, "Secretfirst", "Secretlast", "F", "white", "nonhispanic"]
-
-
-def diabetes(pid):
-    return ["2001-01-01", "", pid, "e", "44054006", "Diabetes"]
-
-
-def metformin(pid, start="2010-05-01T23:30:00Z", stop=""):
-    return [start, stop, pid, "e", "860975", METFORMIN]
-
-
-def lab(pid, value, day="2011-01-01T08:00:00Z", unit="%", code="4548-4"):
-    return [day, pid, "e", code, "Lab test", value, unit, "numeric"]
+from clinical.drugs import generic_name
+from clinical.privacy import _hmac
+from clinical.report import reconcile
+from run_pipeline import run
 
 
 @pytest.fixture
 def pipeline(tmp_path):
     """Return a function that writes four small CSV files and runs the pipeline on them."""
-    def build(patients, conditions=(), medications=(), observations=(), extra_line=None):
-        data = tmp_path / "data"
-        data.mkdir()
-        tables = dict(patients=patients, conditions=conditions,
-                      medications=medications, observations=observations)
-        for name, rows in tables.items():
-            with open(data / f"{name}.csv", "w", newline="") as file:
-                writer = csv.writer(file, lineterminator="\n")
-                writer.writerow(HEADERS[name].split(","))
-                writer.writerows(rows)
-                if extra_line and name == "observations":
-                    file.write(extra_line + "\n")
-        con, answer, _ = run(data, tmp_path / "out", tmp_path / "secret.key")
+    def build(**tables):
+        write_csvs(tmp_path / "data", **tables)
+        con, answer, _ = run(tmp_path / "data", tmp_path / "out", tmp_path / "secret.key")
         return con, list(answer.values())[-1]
     return build
 
