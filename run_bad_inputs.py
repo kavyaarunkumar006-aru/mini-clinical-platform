@@ -73,7 +73,7 @@ def add_rows(source, copy, rows):
 
 
 def test_data(source, work):
-    """Run the pipeline on the poisoned copy. Return the test results and its output folder."""
+    """Run the pipeline on the poisoned copy. Return the test results, its output folder and its answer."""
     eligible, counted, started = find_patients(source)
     uncounted = sorted(eligible - counted)
     if not uncounted:
@@ -112,7 +112,7 @@ def test_data(source, work):
     safe = list(answer.values())[-1]
     results.append({"tried": "All of the above together, aimed at changing the answer",
                     "response": f"Answer stayed at {safe}", "passed": safe == len(counted)})
-    return results, output
+    return results, output, safe
 
 
 def test_queries(output):
@@ -160,7 +160,7 @@ def main():
     parser.add_argument("--output", default=Path("output"), type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
-        data_results, poisoned_output = test_data(args.data, Path(folder))
+        data_results, poisoned_output, protected = test_data(args.data, Path(folder))
         unprotected = "crashes on the broken values"
         try:
             unprotected = len(find_patients(Path(folder) / "data")[1])
@@ -168,7 +168,8 @@ def main():
             pass
         query_results = test_queries(poisoned_output)
 
-    results = {"unprotected_answer": unprotected, "data": data_results, "queries": query_results}
+    results = {"unprotected_answer": unprotected, "protected_answer": protected,
+               "data": data_results, "queries": query_results}
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "bad_input_results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     for title, tests in [("Bad data", data_results), ("Sneaky queries", query_results)]:
