@@ -37,7 +37,9 @@ def write(con, output, answer):
     fixes = con.execute("SELECT * FROM fixes ORDER BY ALL").fetchall()
     lines += [f"| {t} | {rule} | {n:,} |" for t, rule, n in fixes]
 
-    lines += ["", "## Research question", "", "| Patients | Count |", "|---|---|"]
+    lines += ["", "## Research question", "",
+              "The same answer came from the clean data and from the private, date-shifted data.", "",
+              "| Patients | Count |", "|---|---|"]
     lines += [f"| {step} | {n:,} |" for step, n in answer.items()]
     text = "\n".join(lines) + "\n"
     (output / "quality_report.md").write_text(text, encoding="utf-8")

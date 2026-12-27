@@ -28,6 +28,12 @@ def _blank(column):
     return f"nullif(trim({column}), '')"
 
 
+def _age_on(date):
+    """SQL for the age in whole years on a date. Worked out now, from the real dates, because
+    shifting dates later can move an 18th birthday by a day when leap years are crossed."""
+    return f"date_sub('year', birth_date, {date})"
+
+
 def _split(con, table, columns):
     """Send rows with a reason to rejects, and the rest to clean_<table>."""
     con.execute(f"INSERT INTO rejects SELECT '{table}', source_row, reason "
@@ -92,23 +98,25 @@ def _event_reasons(date):
 def _conditions(con):
     con.execute(f"""
         CREATE TABLE checked_conditions AS
-        SELECT e.*, p.patient_id, p.death_date, {_day('START')} AS start_date,
+        SELECT e.*, p.patient_id, p.birth_date, p.death_date, {_day('START')} AS start_date,
                {_day('STOP')} AS stop_date,
                CASE {_event_reasons(_day('START'))} END AS reason
         FROM {_with_repeats(con, 'conditions')} e
         LEFT JOIN clean_patients p ON p.patient_id = trim(e.PATIENT)
     """)
     _count_period_fixes(con, "conditions")
-    _split(con, "conditions", """
+    _split(con, "conditions", f"""
         source_row, patient_id, nullif(trim(ENCOUNTER), '') AS encounter_id, trim(CODE) AS code,
         trim(DESCRIPTION) AS description, start_date,
-        CASE WHEN stop_date >= start_date THEN stop_date END AS stop_date""")
+        CASE WHEN stop_date >= start_date THEN stop_date END AS stop_date,
+        {_age_on('start_date')} AS age_at_start""")
 
 
 def _medications(con):
     con.execute(f"""
         CREATE TABLE checked_medications AS
-        SELECT e.*, p.patient_id, p.death_date, d.generic, {_day('START')} AS start_date,
+        SELECT e.*, p.patient_id, p.birth_date, p.death_date, d.generic,
+               {_day('START')} AS start_date,
                {_day('STOP')} AS stop_date,
                CASE {_event_reasons(_day('START'))}
                     WHEN d.generic IS NULL THEN 'unknown_drug' END AS reason
@@ -118,10 +126,11 @@ def _medications(con):
     """)
     _count_period_fixes(con, "medications")
     _count_fix(con, "medications", "drug_name_made_generic", "DESCRIPTION <> generic")
-    _split(con, "medications", """
+    _split(con, "medications", f"""
         source_row, patient_id, nullif(trim(ENCOUNTER), '') AS encounter_id, trim(CODE) AS code,
         generic AS drug, start_date,
-        CASE WHEN stop_date >= start_date THEN stop_date END AS stop_date""")
+        CASE WHEN stop_date >= start_date THEN stop_date END AS stop_date,
+        {_age_on('start_date')} AS age_at_start""")
 
 
 def _count_period_fixes(con, table):
@@ -172,7 +181,7 @@ def _observations(con):
             LEFT JOIN wanted_unit w ON w.code = o.CODE
             LEFT JOIN possible_range r ON r.code = o.CODE
         )
-        SELECT e.* EXCLUDE (birth_date), CASE {_event_reasons('observed_date').replace('p.', 'e.')}
+        SELECT e.*, CASE {_event_reasons('observed_date').replace('p.', 'e.')}
             WHEN {_blank('VALUE')} IS NULL THEN 'blank_value'
             WHEN is_number AND (number IS NULL OR NOT isfinite(number)) THEN 'not_a_number'
             WHEN is_number AND unit IS NULL AND wanted_unit IS NOT NULL THEN 'missing_unit'
@@ -186,9 +195,10 @@ def _observations(con):
     _count_fix(con, "observations", "blank_encounter_kept", f"{_blank('ENCOUNTER')} IS NULL")
     _count_fix(con, "observations", "text_result_without_unit_kept", "NOT is_number AND found_unit IS NULL")
     _count_fix(con, "observations", "dated_after_death_kept", "observed_date > death_date")
-    _split(con, "observations", """
+    _split(con, "observations", f"""
         source_row, patient_id, nullif(trim(ENCOUNTER), '') AS encounter_id, trim(CODE) AS code,
         trim(DESCRIPTION) AS description, observed_date,
         CASE WHEN is_number THEN number END AS value_number,
-        CASE WHEN NOT is_number THEN trim(VALUE) END AS value_text, unit""")
+        CASE WHEN NOT is_number THEN trim(VALUE) END AS value_text, unit,
+        {_age_on('observed_date')} AS age_at_test""")
     con.execute("DROP TABLE parsed_observations; DROP TABLE converted")

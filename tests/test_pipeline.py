@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from clinical.drugs import generic_name  # noqa: E402
+from clinical.privacy import _hmac  # noqa: E402
 from clinical.report import reconcile  # noqa: E402
 from run_pipeline import run  # noqa: E402
 
@@ -50,7 +51,7 @@ def pipeline(tmp_path):
                 writer.writerows(rows)
                 if extra_line and name == "observations":
                     file.write(extra_line + "\n")
-        con, answer, _ = run(data, tmp_path / "out")
+        con, answer, _ = run(data, tmp_path / "out", tmp_path / "secret.key")
         return con, list(answer.values())[-1]
     return build
 
@@ -123,8 +124,47 @@ def test_impossible_stop_is_blanked_but_the_row_is_kept(pipeline):
 
 def test_reports_hold_no_patient_details(pipeline, tmp_path):
     pipeline(patients=[patient("secret-id"), patient("secret-id")], conditions=[diabetes("secret-stranger")])
-    text = "".join(f.read_text().lower() for f in (tmp_path / "out").iterdir())
-    assert "secret" not in text
+    for file in (tmp_path / "out").iterdir():
+        assert b"secret" not in file.read_bytes().lower(), file.name
+
+
+def test_same_key_gives_same_ids_and_another_key_does_not():
+    assert _hmac(b"key one", "patient", "a") == _hmac(b"key one", "patient", "a")
+    assert _hmac(b"key one", "patient", "a") != _hmac(b"key two", "patient", "a")
+
+
+def test_date_shift_keeps_every_gap(pipeline):
+    con, _ = pipeline(patients=[patient("a", "1960-01-01", "2020-01-01")], conditions=[diabetes("a")],
+                      medications=[metformin("a")], observations=[lab("a", 6)])
+    gaps = """SELECT p.death_date - p.birth_date, c.start_date - p.birth_date,
+                     m.start_date - p.birth_date, o.observed_date - m.start_date
+              FROM {0}patients p, {0}conditions c, {0}medications m, {0}observations o"""
+    assert con.execute(gaps.format("private.")).fetchall() == con.execute(gaps.format("clean_")).fetchall()
+    real, shifted = (con.execute(f"SELECT birth_date FROM {t}patients").fetchone()[0]
+                     for t in ("clean_", "private."))
+    assert 1 <= (real - shifted).days <= 365
+
+
+def test_ages_of_90_and_over_are_hidden(pipeline):
+    con, _ = pipeline(patients=[patient("a", "1915-01-01")], observations=[lab("a", 6)])
+    assert con.execute("SELECT birth_date FROM private.patients").fetchall() == [(None,)]
+    assert con.execute("SELECT age_at_test FROM private.observations").fetchall() == [(90,)]
+
+
+def test_text_shared_by_few_patients_is_removed(pipeline):
+    ids = [f"id{i}" for i in range(12)]
+    rows = [["2011-01-01T08:00:00Z", i, "e", "72166-2", "Smoking", "Never smoker", "", "text"] for i in ids]
+    rows.append(["2011-01-02T08:00:00Z", "id0", "e", "72166-2", "Smoking", "Seen with Secretlast", "", "text"])
+    con, _ = pipeline(patients=[patient(i) for i in ids], observations=rows)
+    texts = con.execute("SELECT value_text, count(*) FROM private.observations GROUP BY 1 ORDER BY 2").fetchall()
+    assert texts == [(None, 1), ("Never smoker", 12)]
+
+
+def test_run_stops_if_an_original_id_would_leak(pipeline, tmp_path):
+    row = ["2001-01-01", "", "patient-77", "e", "1", "Referred as patient-77"]
+    with pytest.raises(RuntimeError, match="original ID"):
+        pipeline(patients=[patient("patient-77")], conditions=[row])
+    assert not list((tmp_path / "out").iterdir())  # nothing was saved
 
 
 @pytest.mark.parametrize("name, expected", [
