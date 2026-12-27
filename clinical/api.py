@@ -2,6 +2,7 @@
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import RedirectResponse
 
 from clinical.query import REFUSED, Filters, QueryService
 
@@ -11,7 +12,11 @@ def create_app(output):
     app = FastAPI(title="Mini Clinical Data Platform",
                   description="Counts patients. Never returns individual records.")
 
-    @app.get("/count")
+    @app.get("/", include_in_schema=False)
+    def home():
+        return RedirectResponse("/docs")
+
+    @app.get("/count", responses={403: {"description": REFUSED}})
     def count(filters: Annotated[Filters, Query()]):
         """Count patients matching every filter. Counts that could expose someone get a 403."""
         patients = service.count(filters)

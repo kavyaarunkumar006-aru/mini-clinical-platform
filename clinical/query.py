@@ -71,6 +71,9 @@ class QueryService:
             self._answered.add(group)
             return len(group)
 
+    def close(self):
+        self._con.close()
+
     def codes(self, search):
         """Find codes by name. Codes seen in fewer than 10 patients are left out."""
         with self._lock:

@@ -36,6 +36,8 @@ def main():
         _, _, text = run(args.data, args.output, args.key)
     except (FileNotFoundError, ValueError, duckdb.InvalidInputException) as error:
         raise SystemExit(f"Error: {error}")
+    except PermissionError:
+        raise SystemExit("Error: the old dataset is in use. Stop run_api.py and the demo page, then retry.")
     print(text)
     print(f"Saved to {args.output.resolve()}")
 
