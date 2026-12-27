@@ -20,12 +20,8 @@ from pydantic import ValidationError
 from check_answer import find_patients, read_rows
 from clinical.ingest import REQUIRED_COLUMNS
 from clinical.privacy import MIN_GROUP
-from clinical.query import Filters, QueryService
+from clinical.query import RESEARCH, Filters, QueryService
 from run_pipeline import run
-
-RESEARCH = dict(diagnosis="44054006", drug="metformin", min_age_at_drug_start=18,
-                lab="4548-4", lab_after_drug=True)
-
 
 def hba1c(patient, day, value, unit="%"):
     return {"DATE": f"{day}T09:00:00Z", "PATIENT": patient, "ENCOUNTER": "", "CODE": "4548-4",
@@ -141,16 +137,16 @@ def test_queries(output):
     check("Hide SQL code inside a filter", diagnosis="x' OR '1'='1")
     pair = find_snooping_pair(service)
     if pair:
-        service.count(Filters(**RESEARCH, lab_above=pair[0]))
+        service.count(Filters(**{**RESEARCH, "lab_above": pair[0]}))
         check(f"Ask for HbA1c above {pair[0]}, then above {pair[1]}, to expose the few in between",
-              **RESEARCH, lab_above=pair[1])
+              **{**RESEARCH, "lab_above": pair[1]})
     service.close()
     return results
 
 
 def find_snooping_pair(service):
     """Find two limits whose groups are both allowed, but differ by only a few patients."""
-    groups = [(limit / 10, len(service._matching(Filters(**RESEARCH, lab_above=limit / 10))))
+    groups = [(limit / 10, len(service._matching(Filters(**{**RESEARCH, "lab_above": limit / 10}))))
               for limit in range(57, 30, -1)]
     for (high, few), (low, more) in zip(groups, groups[1:]):
         if few >= MIN_GROUP and 0 < more - few < MIN_GROUP:

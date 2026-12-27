@@ -6,7 +6,8 @@ Two rules decide whether a count is given:
 2. Snooping. Two harmless counts can reveal a small group when one group sits inside the other:
    50 patients, then 49 of the same patients, says something about the 1 left out. So a count is
    refused if its group contains, or is contained in, an earlier answered group and the two
-   differ by 1 to 9 patients. The group of all patients counts as already answered.
+   differ by 1 to 9 patients. Counts we publish ourselves, which are the total number of patients
+   and each step of the research question, are treated as answered from the start.
 
 Both refusals give the same message, so the refusal does not say which rule was hit.
 """
@@ -19,6 +20,7 @@ import duckdb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from clinical.privacy import MIN_GROUP
+from clinical.research import HBA1C, TYPE_2_DIABETES
 
 REFUSED = "Refused: this answer could reveal details about a small group of patients."
 
@@ -47,6 +49,18 @@ class Filters(BaseModel):
         return self
 
 
+RESEARCH = {"diagnosis": TYPE_2_DIABETES, "drug": "metformin", "min_age_at_drug_start": 18,
+            "lab": HBA1C, "lab_above": 5.7, "lab_after_drug": True}
+
+PUBLISHED = [
+    Filters(),
+    Filters(drug="metformin"),
+    Filters(drug="metformin", min_age_at_drug_start=18),
+    Filters(drug="metformin", min_age_at_drug_start=18, diagnosis=TYPE_2_DIABETES),
+    Filters(**RESEARCH),
+]
+
+
 class QueryService:
     """Answers or refuses counts, and remembers every answer so that it can spot snooping."""
 
@@ -57,7 +71,7 @@ class QueryService:
         self._con = duckdb.connect(str(store), read_only=True)
         self._lock = threading.Lock()
         self._log = Path(output) / "query_log.jsonl"
-        self._answered = {self._matching(Filters())}
+        self._answered = {self._matching(filters) for filters in PUBLISHED}
         self._replay_log()
 
     def count(self, filters):
@@ -92,6 +106,8 @@ class QueryService:
     def _reason_to_refuse(self, group):
         if len(group) < MIN_GROUP:
             return "small_group"
+        if group in self._answered:
+            return None  # repeating an answer reveals nothing new
         for earlier in self._answered:
             nested = group < earlier or earlier < group
             if nested and abs(len(group) - len(earlier)) < MIN_GROUP:

@@ -3,7 +3,7 @@ import pytest
 from helpers import diabetes, lab, metformin, patient, write_csvs
 from pydantic import ValidationError
 
-from clinical.query import Filters, QueryService
+from clinical.query import RESEARCH, Filters, QueryService
 from run_pipeline import run
 
 IDS = [f"id{i:02}" for i in range(60)]
@@ -25,7 +25,7 @@ def test_counts_by_diagnosis_drug_and_lab(output):
     service = QueryService(output)
     assert service.count(Filters(diagnosis="44054006")) == 40
     assert service.count(Filters(drug="Metformin")) == 30
-    assert service.count(Filters(lab="4548-4", lab_above=6.45)) == 15
+    assert service.count(Filters(lab="4548-4", lab_above=6.95)) == 10
 
 
 def test_small_and_empty_groups_are_refused(output):
@@ -42,9 +42,17 @@ def test_a_group_almost_the_same_as_an_earlier_one_is_refused(output):
     assert service.count(Filters(drug="metformin")) == 30  # asking the same thing again is fine
 
 
+def test_order_does_not_matter_next_to_the_published_answer(output):
+    service = QueryService(output)
+    lower = Filters(**{**RESEARCH, "lab_above": 5.6})  # 23 patients; the published answer is 22
+    assert service.count(lower) is None
+    assert service.count(Filters(**RESEARCH)) == 22
+
+
 def test_restarting_does_not_forget_earlier_answers(output):
-    assert QueryService(output).count(Filters(drug="metformin")) == 30
-    assert QueryService(output).count(Filters(drug="metformin", lab="4548-4", lab_above=5.05)) is None
+    ten, eleven = Filters(lab="4548-4", lab_above=6.95), Filters(lab="4548-4", lab_above=6.85)
+    assert QueryService(output).count(ten) == 10
+    assert QueryService(output).count(eleven) is None
 
 
 def test_almost_everyone_is_refused(tmp_path):

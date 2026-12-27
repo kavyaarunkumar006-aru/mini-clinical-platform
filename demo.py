@@ -53,6 +53,13 @@ def show_quality(results):
     table([rule for rule in results["rules"] if rule["rows"]])
 
 
+def describe(filters):
+    """List the filters that were used, such as 'drug metformin, lab above 5.7'."""
+    used = filters.model_dump(exclude_defaults=True)
+    parts = [name.replace("_", " ") + ("" if value is True else f" {value}") for name, value in used.items()]
+    return ", ".join(parts) or "all patients"
+
+
 def show_queries():
     st.subheader("Count patients without seeing any of them")
     with st.form("query"):
@@ -74,6 +81,8 @@ def show_queries():
             st.error(error.errors()[0]["msg"])
             return
         count = query_service().count(filters)
+        # Say what was counted: this result stays on screen while the boxes above are being changed.
+        st.write("**You asked for:** " + describe(filters))
         if count is None:
             st.error(REFUSED)
         else:
