@@ -47,6 +47,7 @@ Stop the API and the demo page before running the pipeline again.
 | `clinical/privacy.py` | New IDs, shifted dates, no identifying details |
 | `clinical/query.py` | Counts patients and refuses unsafe answers |
 | `clinical/research.py` | The research question, asked before and after privacy |
+| `demo.py`, `demo_design.py` | The demo page, and its look |
 
 ## Cleaning rules
 
@@ -81,4 +82,5 @@ Stop the API and the demo page before running the pipeline again.
 - Anyone holding the dataset file itself could estimate the birth year of a patient over 90 from an
   earlier age and date. Researchers should be given the API, not the file.
 
+Font: Schibsted Grotesk, SIL Open Font License (`static/FONT-LICENSE.txt`).
 Data: Coherent Data Set, MITRE, CC BY 4.0. All patients are synthetic.

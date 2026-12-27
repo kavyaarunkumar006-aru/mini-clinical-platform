@@ -6,14 +6,13 @@ import json
 import os
 from pathlib import Path
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
+import demo_design as design
 from clinical.query import REFUSED, RESEARCH, Filters, QueryService
 
-HIGHLIGHT, PLAIN = "#2a78d6", "#8a94a0"
 OUTPUT = Path(os.getenv("CLINICAL_OUTPUT", "output"))
 
 
@@ -25,41 +24,36 @@ def read_results(name):
 def table(rows):
     frame = pd.DataFrame(rows)
     frame.columns = [name.replace("_", " ").capitalize() for name in frame.columns]
-    st.dataframe(frame, hide_index=True)
+    for name in frame.select_dtypes(exclude="number"):  # "exact_repeat" reads better as "exact repeat"
+        frame[name] = frame[name].str.replace("_", " ")
+    commas = {name: st.column_config.NumberColumn(format="localized") for name in frame.select_dtypes("number")}
+    st.dataframe(frame, hide_index=True, width="stretch", column_config=commas)
 
 
-def bar_chart(counts, highlight):
-    """Draw labelled horizontal bars, in the order given, with one bar highlighted."""
-    frame = pd.DataFrame({"group": list(counts), "patients": list(counts.values())})
-    base = alt.Chart(frame).encode(
-        y=alt.Y("group", sort=None, title=None, axis=alt.Axis(labelLimit=320, labelFontSize=14)),
-        x=alt.X("patients", title=None, axis=None),
-    )
-    bars = base.mark_bar(size=26, cornerRadiusEnd=4).encode(
-        color=alt.condition(alt.datum.group == highlight, alt.value(HIGHLIGHT), alt.value(PLAIN)),
-        tooltip=["group", "patients"])
-    labels = base.mark_text(align="left", dx=6, fontSize=16, color=PLAIN).encode(text="patients")
-    st.altair_chart((bars + labels).properties(height=44 * len(frame)))
-
-
-@st.cache_resource
+@st.cache_resource(show_spinner="Opening the private dataset")
 def query_service():
     return QueryService(OUTPUT)
 
 
 def show_answer(results):
-    st.subheader("Adults with type 2 diabetes on metformin: how many had an HbA1c above 5.7% afterwards?")
-    steps = results["answer"]
-    steps = {step[0].upper() + step[1:]: count for step, count in steps.items()}
-    last = list(steps)[-1]
-    st.metric("Answer", f"{steps[last]:,} patients")
-    bar_chart(steps, highlight=last)
-    st.success("Same answer before and after privacy: new IDs and shifted dates did not change it.")
-    st.caption("check_answer.py works it out a second way, in plain Python that shares none of this code.")
+    steps = {step[0].upper() + step[1:]: count for step, count in results["answer"].items()}
+    counts = list(steps.values())
+    started, answer = counts[0], counts[-1]
+    design.finding(
+        f"{answer:,}",
+        "adults with type 2 diabetes had an HbA1c above 5.7% after they started metformin.",
+        design.dots([(answer, design.VIOLET, "in the answer"),
+                     (started - answer, design.PALE, "others who started metformin")]))
+    st.subheader("How we got there")
+    design.steps(steps)
+    st.write("The answer is the same before and after privacy, so new IDs and shifted dates did not change it. "
+             "`check_answer.py` also works it out a second way, in plain Python that shares none of this code.")
 
 
 def show_quality(results):
-    st.subheader("Every row is either kept, or rejected with a reason")
+    total = sum(file["rows_in"] for file in results["files"])
+    st.subheader(f"All {total:,} rows are accounted for")
+    st.write("Each one is either kept, or rejected with a reason.")
     table(results["files"])
     st.subheader("Rejected rows")
     if results["rejected"]:
@@ -83,12 +77,12 @@ def fill_form(lab_above):
 
 
 def show_queries():
-    st.subheader("Count patients without seeing any of them")
+    st.subheader("How many patients match?")
     if "diagnosis" not in st.session_state:
         fill_form(RESEARCH["lab_above"])
-    first, second, _ = st.columns([1, 1, 2])
-    first.button("Fill in: research question", on_click=fill_form, args=[RESEARCH["lab_above"]])
-    second.button("Fill in: snooping test", on_click=fill_form, args=[RESEARCH["lab_above"] - 0.1])
+    quick = st.container(horizontal=True)
+    quick.button("Use the research question", on_click=fill_form, args=[RESEARCH["lab_above"]])
+    quick.button("Try the snooping test", on_click=fill_form, args=[RESEARCH["lab_above"] - 0.1])
     with st.form("query"):
         left, middle, right = st.columns(3)
         diagnosis = left.text_input("Diagnosis (SNOMED code)", key="diagnosis")
@@ -109,11 +103,12 @@ def show_queries():
             return
         count = query_service().count(filters)
         # Say what was counted: this result stays on screen while the boxes above are being changed.
-        st.write("**You asked for:** " + describe(filters))
+        asked_for = f"You asked for: {describe(filters)}."
         if count is None:
-            st.error(REFUSED)
+            headline, reason = REFUSED.split(": ")
+            design.verdict("refused", headline, f"{reason[0].upper()}{reason[1:]} {asked_for}")
         else:
-            st.success(f"{count:,} patients")
+            design.verdict("given", f"{count:,} patients", asked_for)
     st.caption("The snooping test asks for a slightly lower lab limit. If only a few people are added, the count "
                "is refused, because next to the published answer it would expose them.")
 
@@ -124,11 +119,16 @@ def show_attacks():
         st.info("Run this first: python run_bad_inputs.py --data PATH_TO_CSV_FOLDER")
         return
     tests = results["data"] + results["queries"]
-    st.metric("Attacks handled", f"{sum(t['passed'] for t in tests)} of {len(tests)}")
-    if isinstance(results["unprotected_answer"], int):
-        st.subheader("The research answer, after we added bad rows")
-        bar_chart({"Trusting every row": results["unprotected_answer"],
-                   "Our pipeline": results["protected_answer"]}, highlight="Our pipeline")
+    handled = f"{sum(test['passed'] for test in tests)} of {len(tests)}"
+    trusted, ours = results["unprotected_answer"], results["protected_answer"]
+    if isinstance(trusted, int) and trusted >= ours:
+        design.finding(
+            handled, f"attacks handled. Trusting every bad row would have given {trusted:,}. "
+                     f"Our answer stayed at {ours:,}.",
+            design.dots([(ours, design.VIOLET, "real patients in the answer"),
+                         (trusted - ours, design.RED, "wrongly added by bad rows")], columns=18))
+    else:
+        st.subheader(f"{handled} attacks handled")
     for title, group in [("Bad data", results["data"]), ("Sneaky queries", results["queries"])]:
         st.subheader(title)
         table([{"What we tried": t["tried"], "What happened": t["response"],
@@ -136,8 +136,8 @@ def show_attacks():
 
 
 st.set_page_config(page_title="Mini Clinical Data Platform", layout="wide")
-st.title("Mini Clinical Data Platform")
-st.caption("Raw patient records in. Clean, private, countable data out. All patients are synthetic.")
+design.masthead("Mini Clinical Data Platform",
+                "Count patients without seeing any of them. All patients are synthetic.")
 pipeline_results = read_results("results.json")
 if not pipeline_results:
     st.error("No results yet. Run this first: python run_pipeline.py --data PATH_TO_CSV_FOLDER")

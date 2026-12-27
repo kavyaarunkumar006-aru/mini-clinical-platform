@@ -1,0 +1,25 @@
+# Look of the demo page. Violet matches the lavender-capped tube used for HbA1c blood tests.
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#5B3FA6"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F0FA"
+textColor = "#251C3D"
+borderColor = "#D9D1EC"
+font = "Schibsted, sans-serif"
+headingFont = "Schibsted, sans-serif"
+baseRadius = "6px"
+showWidgetBorder = true
+dataframeHeaderBackgroundColor = "#F3F0FA"
+
+[[theme.fontFaces]]
+family = "Schibsted"
+url = "app/static/schibsted-grotesk.woff2"
+weight = "400 900"
+style = "normal"
